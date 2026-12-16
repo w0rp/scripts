@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+
+html="$(realpath "$1")"
+pdf="$(realpath "$2")"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+chromium --headless \
+    --user-data-dir="$tmp/profile" \
+    --no-pdf-header-footer \
+    --print-to-pdf="$pdf" \
+    "file://$html" >"$tmp/chromium.log" 2>&1 || {
+    cat "$tmp/chromium.log" >&2
+    exit 1
+}
