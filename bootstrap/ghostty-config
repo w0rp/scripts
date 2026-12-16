@@ -1,6 +1,9 @@
 # New tabs should open in the previous working directory.
 window-inherit-working-directory = true
 
+# Disable paste protection because I'm not a child.
+clipboard-paste-protection = false
+
 # Reset some Ghostty keybinds so they do nothing.
 keybind = ctrl+shift+p=unbind
 keybind = ctrl+,=unbind
