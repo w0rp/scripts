@@ -69,6 +69,12 @@ git config --global delta.side-by-side false
 # Use a clearer syntax theme for delta.
 git config --global delta.syntax-theme 'Monokai Extended'
 
+# Make red and green diff backgrounds brighter, with stronger word highlights.
+git config --global delta.minus-style 'normal "#5f0000"'
+git config --global delta.minus-emph-style 'bold normal "#870000"'
+git config --global delta.plus-style 'syntax "#005f00"'
+git config --global delta.plus-emph-style 'bold normal "#008700"'
+
 # Include line numbers in delta output.
 git config --global delta.line-numbers true
 
