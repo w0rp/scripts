@@ -111,8 +111,8 @@ if [[ "${application_id}" =~ (konsole|ghostty|xterm|uxterm|alacritty|kitty|wezte
     exit 0
 fi
 
-# For Chromium browsers send Ctrl+Shift+o so ChatGPT opens a new chat.
-if [[ "${application_id}" =~ (chrome|chromium|brave-browser|brave[.]browser|microsoft-edge|vivaldi|opera|thorium) ]]; then
+# For ChatGPT Desktop and Chromium browsers send Ctrl+Shift+o so ChatGPT opens a new chat.
+if [[ "${application_id}" =~ (^chatgpt$|chrome|chromium|brave-browser|brave[.]browser|microsoft-edge|vivaldi|opera|thorium) ]]; then
     if (( is_wayland )); then
         if ! command -v ydotool >/dev/null 2>&1; then
             echo 'Error: ydotool is required but was not found.' 1>&2
@@ -120,7 +120,7 @@ if [[ "${application_id}" =~ (chrome|chromium|brave-browser|brave[.]browser|micr
         fi
 
         # Ctrl+Shift+o
-        exec ydotool key 29:1 42:1 24:1 24:0 42:0 29:0
+        exec ydotool key ctrl+shift+o
     fi
 
     exec xdotool key --clearmodifiers --window "${window}" 'Ctrl+Shift+o'
