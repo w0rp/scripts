@@ -551,7 +551,14 @@ codex() {
         watcher_pid="$!"
     fi
 
-    if sbx run codex -- "$@"; then
+    local -a codex_args=()
+
+    # If an OpenAI API key is set, use that instead.
+    if sbx secret ls --sandbox "codex-${PWD##*/}" --service openai | grep -q 'openai.*sk-'; then
+        codex_args=(-c model_provider=openai)
+    fi
+
+    if sbx run codex -- "${codex_args[@]}" "$@"; then
         codex_status=0
     else
         codex_status="$?"
