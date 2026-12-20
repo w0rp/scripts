@@ -80,7 +80,7 @@ rsync -au --info=flist0,stats0 $options \
     --include='/audio/music/' \
     --include='/audio/music/**' \
     --exclude='*' \
-    tabby:~/content/ /content/
+    tabby:/content/ /content/
 
 # Use rsync to find differences by using a verbose dry run.
 rsync --dry-run -v --info=flist0,stats0 -rl --ignore-existing \
@@ -92,7 +92,7 @@ rsync --dry-run -v --info=flist0,stats0 -rl --ignore-existing \
     --include='/audio/music/' \
     --include='/audio/music/**' \
     --exclude='*' \
-    /content/ tabby:~/content/ > ~/.backup/tabby_missing
+    /content/ tabby:/content/ > ~/.backup/tabby_missing
 
 if [ -s "$HOME/.backup/tabby_dcim_missing" ]; then
     echo "Some files have been removed from DCIM." 1>&2

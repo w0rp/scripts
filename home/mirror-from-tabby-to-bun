@@ -45,25 +45,41 @@ mkdir -p ~/.backup/
 
 echo "Backing up Tabby /content to $first_disk" 1>&2
 
+excludes=(
+    /.tabby-backup
+    /application/bootable
+    /application/emutools
+    /application/flash
+    /application/game/pc
+    /application/game/psx
+    /application/ps3
+    /application/vn
+    /application/windows
+    /audio/C64Music
+    /audio/unsorted
+    /image
+    /unsorted
+    /video/youtube/.venv
+    /video/youtube/ve
+)
+
+exclude_args=()
+
+for path in "${excludes[@]}"; do
+    exclude_args+=(--exclude="$path" --exclude="$path/**")
+done
+
 # shellcheck disable=SC2086
 rsync -au $verbose $options \
-    --exclude='/video/youtube/ve' \
-    --exclude='/video/youtube/ve/**' \
-    --include='/video/' \
-    --include='/video/youtube/' \
-    --include='/video/youtube/**' \
-    --exclude='*' \
-    ~/content/ "$first_dir/content/"
+    "${exclude_args[@]}" \
+    --include='*' \
+    /content/ "$first_dir/content/"
 
 echo "Checking for missing files..." 1>&2
 
 rsync --dry-run -v --info=flist0,stats0 -rl --ignore-existing \
-    --exclude='/video/youtube/ve' \
-    --exclude='/video/youtube/ve/**' \
-    --include='/video/' \
-    --include='/video/youtube/' \
-    --include='/video/youtube/**' \
-    --exclude='*' \
+    "${exclude_args[@]}" \
+    --include='*' \
     "$first_dir/content/" /content/ > ~/.backup/content_missing
 
 if [ -s "$HOME/.backup/content_missing" ]; then
