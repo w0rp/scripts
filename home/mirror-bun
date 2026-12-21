@@ -66,23 +66,8 @@ echo "Backing up /content to $first_disk" 1>&2
 
 # shellcheck disable=SC2086
 rsync -au $options \
-    --include='/audio/' \
-    --include='/audio/**' \
-    --include='/image/' \
-    --include='/image/**' \
-    --include='/video/' \
-    --include='/video/anime_movie/' \
-    --include='/video/anime_movie/**' \
-    --include='/video/documentary/' \
-    --include='/video/documentary/**' \
-    --include='/video/internet/' \
-    --include='/video/internet/**' \
-    --include='/video/movie/' \
-    --include='/video/movie/**' \
-    --include='/video/show/' \
-    --include='/video/show/**' \
-    --include='/video/quality_webms/' \
-    --include='/video/quality_webms/**' \
+    --include='/image/DCIM/' \
+    --include='/image/DCIM/**' \
     --include='/.tabby-backup/' \
     --include='/.tabby-backup/**' \
     --exclude='*' \
@@ -111,25 +96,8 @@ rsync --dry-run -av --info=flist0,stats0 --ignore-existing \
         > ~/.backup/home_missing
 
 rsync --dry-run -av --info=flist0,stats0 --ignore-existing \
-    --include='/audio/' \
-    --include='/audio/**' \
-    --include='/image/' \
-    --include='/image/**' \
-    --include='/video/' \
-    --include='/video/anime/' \
-    --include='/video/anime/**' \
-    --include='/video/anime_movie/' \
-    --include='/video/anime_movie/**' \
-    --include='/video/documentary/' \
-    --include='/video/documentary/**' \
-    --include='/video/internet/' \
-    --include='/video/internet/**' \
-    --include='/video/movie/' \
-    --include='/video/movie/**' \
-    --include='/video/show/' \
-    --include='/video/show/**' \
-    --include='/video/quality_webms/' \
-    --include='/video/quality_webms/**' \
+    --include='/image/DCIM/' \
+    --include='/image/DCIM/**' \
     --include='/.tabby-backup/' \
     --include='/.tabby-backup/**' \
     --exclude='*' \
