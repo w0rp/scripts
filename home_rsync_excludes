@@ -79,8 +79,12 @@
 /.local/share/Steam/
 /.local/share/Trash/
 /.local/share/baloo/
+/.local/share/bottles/
 /.local/share/klipper/
 /.local/share/waydroid/
+/.local/share/webkitgtk/
+/.local/share/webkitgtk/databases/indexeddb/v0
+/.local/share/wineprefixes/*/dosdevices/
 /.macromedia
 /.mozilla/firefox/*/SDThumbs/
 /.mozilla/firefox/*/SiteSecurityServiceState.txt
@@ -113,6 +117,7 @@
 /.viminfo
 /.warsow-*/
 /.wine/*/users/*/Temp
+/.wine/dosdevices/
 /.xsession-errors
 /Android
 /Zomboid
