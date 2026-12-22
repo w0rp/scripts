@@ -546,7 +546,7 @@ codex() {
             (
                 # NOTE: stop-trigger contains the stop even JSON payload.
                 while inotifywait -q -e close_write "${repository_root}/.codex/stop-trigger" >/dev/null; do
-                    paplay --volume=60000 /usr/share/sounds/freedesktop/stereo/complete.oga
+                    paplay --volume=60000 ~/script/agent-complete.oga
                 done
             ) &
             watcher_pid="$!"
