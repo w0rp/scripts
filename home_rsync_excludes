@@ -85,6 +85,7 @@
 /.local/share/webkitgtk/
 /.local/share/webkitgtk/databases/indexeddb/v0
 /.local/share/wineprefixes/*/dosdevices/
+/.local/share/wineprefixes/*/drive_c/users/
 /.macromedia
 /.mozilla/firefox/*/SDThumbs/
 /.mozilla/firefox/*/SiteSecurityServiceState.txt
@@ -118,6 +119,7 @@
 /.warsow-*/
 /.wine/*/users/*/Temp
 /.wine/dosdevices/
+/.wine/drive_c/users/
 /.xsession-errors
 /Android
 /Zomboid
