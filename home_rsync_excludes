@@ -12,6 +12,7 @@
 /.adobe/Flash_Player/AssetCache/
 /.android/cache
 /.backup
+/.bun
 /.cache
 /.config/BraveSoftware/Brave-Browser/BrowserMetrics
 /.config/BraveSoftware/Brave-Browser/BrowserMetrics-spare.pma
@@ -86,6 +87,7 @@
 /.local/share/webkitgtk/databases/indexeddb/v0
 /.local/share/wineprefixes/*/dosdevices/
 /.local/share/wineprefixes/*/drive_c/users/
+/.local/state/sandboxes/
 /.macromedia
 /.mozilla/firefox/*/SDThumbs/
 /.mozilla/firefox/*/SiteSecurityServiceState.txt
