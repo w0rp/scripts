@@ -540,7 +540,6 @@ codex() {
     # On KDE play a complete sound when Codex stops.
     if command -v paplay &>/dev/null && command -v inotifywait &>/dev/null && [ -e /usr/share/sounds/freedesktop/stereo/complete.oga ]; then
         mkdir -p "${repository_root}/.codex"
-        touch "${repository_root}/.codex/stop-trigger"
 
         {
             (
