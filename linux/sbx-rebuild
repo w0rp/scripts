@@ -1,0 +1,556 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+# Match the runtime by name, including sandboxes without SANDBOX_ID in OCI.
+container_id() {
+    sbx df --json 2>/dev/null | jq -ser --arg name "$name" '
+        select(length == 1) | .[0].containers | select(type == "array") |
+        (map(select(.name == $name)) | select(length == 1) |
+            .[0].id | select(test("^[0-9a-f]{64}\\z"))) as $cid |
+        select(map(select(.id == $cid)) | length == 1) | $cid
+    ' 2>/dev/null
+}
+
+# A live daemon can hold exclusive locks. Detect replacement and writes
+# across the entire lookup, including changes to either transaction.
+stamp() {
+    stat -Lc '%d:%i:%s:%y:%z' "$runtime" "$meta" "$snapshots"
+    sha256sum "$runtime" "$meta" "$snapshots"
+}
+
+# bbolt format v2, little endian. Require two intact, consecutive commits.
+# Read each header as ten 64-bit words and as bytes for FNV-1a.
+bolt_read() {
+    local file=$1 length size=0 i header page flags version width root high
+    local hash j best=-1 selected limit previous tx sum
+    local -a bytes
+    length=$(stat -Lc %s "$file")
+    for i in 0 1; do
+        header=$(od -An -v -w80 -N80 -j "$((i * size))" \
+            --endian=little -tu8 -tu1 "$file")
+        read -r page flags version width root _ _ high tx sum <<< "$header"
+        read -ra bytes <<< "${header#*$'\n'}"
+        hash=0xcbf29ce484222325
+        for ((j=16; j<72; j++)); do
+            hash=$(( (hash ^ bytes[j]) * 0x100000001b3 ))
+        done
+        # The third word holds the magic number and format version.
+        (( page == i && flags == 4 && version == 0x2ed0cdaed ))
+        (( hash == sum && tx >= 0 && tx % 2 == i ))
+        (( width >= 1024 && width <= 65536 && !(width & (width-1)) ))
+        (( root >= 2 && root < high && high <= length / width ))
+        if (( i == 1 )); then
+            (( width == size && (tx == previous+1 || tx == previous-1) ))
+        fi
+        size=$width
+        previous=$tx
+        if (( tx > best )); then
+            best=$tx
+            selected=$root
+            limit=$((high * size))
+        fi
+    done
+
+    od -An -v -tu1 -N "$limit" "$file" |
+        jq -ers --argjson size "$size" --argjson root "$selected" \
+            --argjson limit "$limit" --arg key "$2" --arg table "$3" '
+        def check(ok): if ok then . else error("Invalid metadata") end;
+        def uint($i; $n):
+            .[$i:$i+$n] | check(length == $n) | reverse |
+            reduce .[] as $b (0; . * 256 + $b);
+
+        check(length == $limit) as $db |
+        def page($id):
+            ($id * $size) as $i |
+            $db | check($id >= 2 and $i < $limit) |
+            ($i + $size * (1 + uint($i+12; 4))) as $end |
+            check($end <= $limit) | .[$i:$end] | check(uint(0; 8) == $id);
+
+        # Page headers and branch/leaf elements are all 16 bytes.
+        # Key positions are relative to their own element.
+        def entries($depth):
+            uint(8; 2) as $type |
+            (16 + 16 * uint(10; 2)) as $start |
+            check($depth < 32 and $start <= length) |
+            check($type == 1 or $type == 2) |
+            [
+                range(16; $start; 16) as $i |
+                (if $type == 1 then $i else $i+4 end) as $off |
+                ($i + uint($off; 4)) as $pos |
+                ($pos + uint($off+4; 4)) as $mid |
+                check($pos >= $start and $mid > $pos and $mid <= length) |
+                (.[$pos:$mid] | implode) as $key |
+                if $type == 1 then
+                    page(uint($i+8; 8)) | entries($depth+1) |
+                    check(.[0].key == $key) | .[]
+                else
+                    ($mid + uint($i+12; 4)) as $end |
+                    check($end <= length) |
+                    {key: $key, flag: uint($i; 4), value: .[$mid:$end]}
+                end
+            ] | check(map(.key) | . == unique);
+
+        def one($k):
+            map(select(.key == $k)) | check(length == 1) | .[0];
+        def value($k): one($k) | check(.flag == 0) | .value;
+        def contents:
+            check(.flag == 1) | .value |
+            uint(0; 8) as $p |
+            if $p == 0 then
+                .[16:] | check(uint(0; 8) == 0 and uint(8; 2) == 2)
+            else
+                check(length == 16) | page($p)
+            end | entries(0);
+        def bucket($k): one($k) | contents;
+
+        # Convert slices to strings before testing uniqueness.
+        def link($k; $field; valid):
+            map(.key as $name | contents |
+                {key: $name, target: (value($field) | implode), ok: valid}) |
+            (one($k) | check(.ok) | .target) as $target |
+            check(map(select(.target == $target)) | length == 1) | $target;
+
+        page($root) | entries(0) | bucket("v1") |
+        if $table == "containers" then
+            bucket("docker") as $ns |
+            $ns | bucket("containers") |
+            link($key; "snapshotKey";
+                (value("snapshotter") | implode) == "erofs") |
+            check(test("^[!-~]+\\z")) as $sk |
+            $ns | bucket("snapshots") | bucket("erofs") |
+            link($sk; "name"; true) |
+            check(test("^docker/[1-9][0-9]*/") and
+                (sub("^docker/[0-9]+/"; "") == $sk))
+        else
+            # containerd stores KindActive as the single byte 2.
+            bucket("snapshots") |
+            link($key; "id"; value("kind") == [2]) | explode | @tsv
+        end
+    ' 2>/dev/null
+}
+
+# Canonical unsigned LEB128. Bash arithmetic retains all 64 bits.
+snapshot_number() {
+    local -a bytes
+    local i b n=0
+    read -ra bytes <<< "$1"
+    (( ${#bytes[@]} >= 1 && ${#bytes[@]} <= 10 ))
+    for i in "${!bytes[@]}"; do
+        b=${bytes[i]}
+        (( i < 9 || b == 1 ))
+        (( (b >= 128) == (i+1 < ${#bytes[@]}) ))
+        n=$(( n | (b & 127) << (7*i) ))
+    done
+    (( b > 0 ))
+    printf '%u\n' "$n"
+}
+
+# Run with strict error handling even inside a command substitution.
+discover_image() (
+    set -e
+    shopt -s inherit_errexit
+    export LC_ALL=C
+    root=$state/containerd/root
+    meta=$root/io.containerd.metadata.v1.bolt/meta.db
+    erofs=$root/io.containerd.snapshotter.v1.erofs
+    snapshots=$erofs/metadata.db
+
+    trap 'echo "Cannot verify $step for $name." >&2' ERR
+    step="runtime identity"
+    [[ $state == /* && -n $id ]]
+    before=$(stamp)
+    jq -es --arg n "$name" --arg id "$id" '
+        length == 1 and .[0].ID == $id and .[0].Spec.RuntimeName == $n
+    ' "$runtime" >/dev/null 2>&1
+    step="container identity"
+    cid=$(container_id)
+    step="container snapshot"
+    backend=$(bolt_read "$meta" "$cid" containers)
+    step="active EROFS snapshot"
+    encoded=$(bolt_read "$snapshots" "$backend" snapshots)
+    number=$(snapshot_number "$encoded")
+
+    step="metadata stability"
+    current=$(container_id)
+    after=$(stamp)
+    [[ $current == "$cid" && $after == "$before" ]]
+
+    step="writable image"
+    image=$erofs/snapshots/$number/rwlayer.img
+    [[ -f $image && -s $image && -r $image ]]
+    [[ $(realpath -e "$image") == "$image" ]]
+    : < "$image"
+    printf '%s\n' "$image"
+)
+
+name=${1:-}
+mode=${2:-}
+
+if [[ $# -gt 2 || ! "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]]; then
+    echo 'Usage: sbx-rebuild NAME [--backup-only|--image-only]' >&2
+    exit 1
+fi
+
+if ! command -v jq > /dev/null; then
+    echo 'jq is not installed, so install it please' >&2
+    exit 1
+fi
+
+state=${XDG_STATE_HOME:-"$HOME/.local/state"}
+state+=/sandboxes/sandboxes/sandboxd
+runtime="$state/runtimes/$name.json"
+
+# Read-only verification exits before any backup or lifecycle operations.
+if [[ $mode == --image-only ]]; then
+    if ! id=$(sbx inspect "$name" --json 2>/dev/null |
+        jq -ser --arg name "$name" '
+            select(length == 1) | .[0] |
+            select(.name == $name and .state == "stopped") | .id
+        ' 2>/dev/null); then
+        echo "Cannot verify that $name is stopped." >&2
+        exit 1
+    fi
+    discover_image
+    exit 0
+fi
+
+if [[ -n "$mode" && "$mode" != --backup-only ]]; then
+    echo 'Invalid option' >&2
+    exit 1
+fi
+
+dir=$(mktemp -d /var/tmp/sbx-rebuild.XXXXXXXX)
+printf 'Backup directory: %s\n' "$dir"
+
+trap '
+    if (( $? != 0 )); then
+        printf "Rebuild aborted. Backup retained at %s\n" "$dir" >&2
+    fi
+' EXIT
+
+sbx inspect "$name" --json |
+    jq 'del(.secrets, .env, .environment)' > "$dir/inspect.json"
+
+jq -e --arg name "$name" '
+    .name == $name
+    and .agent == "codex"
+    and .sessions == 0
+    and (.workspace | startswith("/"))
+    and ((.kits // []) | length == 0)
+    and ((.runtime_mounts // []) | length == 0)
+' "$dir/inspect.json" > /dev/null
+
+id=$(jq -er '.id' "$dir/inspect.json")
+
+jq -e --arg id "$id" '
+    .ID == $id
+    and (.Spec.SourceRepoDir // "") == ""
+    and ((.Spec.Environment // []) | length == 0)
+' "$runtime" > /dev/null
+
+jq '.Spec | {
+    CPUs, Memory, Skills, Template, WorkspaceDir
+}' "$runtime" > "$dir/settings.json"
+
+sbx policy ls "$name" --json > "$dir/policies.json"
+sbx port ls "$name" --json > "$dir/ports.json"
+sbx volume ls --sandbox "$name" --json > "$dir/volumes.json"
+
+sbx secret ls --sandbox "$name" --json |
+    jq '{
+        secrets: [.secrets[] | {name, type, kind, scope}],
+        custom_secrets: [
+            .custom_secrets[] |
+            {env, targets, headers}
+        ]
+    }' > "$dir/secrets.json"
+
+# Refuse configurations we cannot safely reproduce.
+jq -e 'length == 0' "$dir/volumes.json" > /dev/null
+
+jq -e '
+    (.custom_secrets | length == 0)
+    and all(.secrets[]; .type == "service")
+' "$dir/secrets.json" > /dev/null
+
+# Generate manual credential restoration commands.
+jq -r --arg name "$name" '
+    .secrets[] |
+    ["sbx", "secret", "set", .name, "--sandbox", $name] |
+    map(if test("^[a-zA-Z0-9._-]+\\z") then . else @sh end) |
+    join(" ")
+' "$dir/secrets.json" > "$dir/secrets.sh"
+
+# Export only editable, sandbox-specific rules.
+jq -r --arg name "$name" '
+    .rules[] |
+    select(.scope == ("sandbox:" + $name)) |
+    select(.editable == true) |
+    . as $r |
+    if (.decision != "allow" and .decision != "deny") then
+        error("Unsupported policy decision")
+    elif .resource_type == "http" then
+        if (.methods | length) == 0
+            or (.http_targets | length) == 0 then
+            error("Incomplete HTTP policy")
+        else
+            .http_targets[] |
+            [
+                "sbx", "policy", $r.decision, "network",
+                "--sandbox", $name, .host,
+                "--method", ($r.methods | join(",")),
+                "--path", (.path // "/**")
+            ] + [
+                .query[]? |
+                "--query", (.name + "=" + .value_pattern)
+            ]
+        end
+    elif .resource_type == "network" then
+        if (.actions | length) == 0
+            or (.resources | length) == 0
+            or any(.actions[];
+                test("^net:connect:(tcp|udp)$") | not
+            ) then
+            error("Unsupported network policy")
+        else
+            .resources[] |
+            [
+                "sbx", "policy", $r.decision, "network",
+                "--sandbox", $name, .,
+                "--protocol",
+                ($r.actions | map(split(":")[-1]) | join(","))
+            ]
+        end
+    else
+        error("Unsupported policy type")
+    end |
+    @sh
+' "$dir/policies.json" > "$dir/policies.sh"
+
+# Reconstruct the original creation command.
+create=(sbx create --name "$name" --pull missing)
+
+jq -r '
+    if .CPUs > 0 then "--cpus", (.CPUs | tostring)
+    else empty end,
+    if .Memory != "" then "--memory", .Memory
+    else empty end,
+    if .Skills != "" then "--skills", .Skills
+    else empty end
+' "$dir/settings.json" > "$dir/options"
+
+mapfile -t args < "$dir/options"
+create+=("${args[@]}")
+
+create+=(--template "$(jq -er '.image' "$dir/inspect.json")")
+
+jq -r '
+    .[] |
+    if .host_port > 0 and .sandbox_port > 0 then
+        "--publish",
+        (
+            (if (.host_ip | contains(":"))
+                then "[" + .host_ip + "]"
+                else .host_ip
+            end)
+            + ":" + (.host_port | tostring)
+            + ":" + (.sandbox_port | tostring)
+            + "/" + .protocol
+        )
+    else
+        error("Unsupported port mapping")
+    end
+' "$dir/ports.json" > "$dir/ports"
+
+mapfile -t args < "$dir/ports"
+create+=("${args[@]}" codex)
+
+jq -r '
+    .host_mounts[] |
+    select(.container_target != "/run/sbx/skills-shared") |
+    .host_path
+    + (if .host_path != .container_target
+        then ":" + .container_target
+        else ""
+    end)
+    + (if .read_only then ":ro" else "" end)
+' "$dir/inspect.json" > "$dir/mounts"
+
+mapfile -t args < "$dir/mounts"
+
+if (( ${#args[@]} == 0 )); then
+    echo 'No workspace mounts found.' >&2
+    exit 1
+fi
+
+create+=("${args[@]}")
+
+printf '%q ' "${create[@]}" > "$dir/create.sh"
+printf '\n' >> "$dir/create.sh"
+
+# Never fall back to sbx exec if offline discovery fails.
+image=$(discover_image)
+[[ -n "$image" ]] || exit 1
+
+printf '\nSandbox: %s\n' "$name"
+printf 'Workspace: %s\n' \
+    "$(jq -r '.workspace' "$dir/inspect.json")"
+printf 'Network rules: %s\n' "$(wc -l < "$dir/policies.sh")"
+printf 'Scoped secrets: %s\n' "$(wc -l < "$dir/secrets.sh")"
+
+if [[ -n "$image" ]]; then
+    echo 'Recovery: offline ext4'
+else
+    echo 'Recovery: sbx exec'
+fi
+
+if [[ "$mode" != --backup-only ]]; then
+    read -r -p "Rebuild $name? [y/N] " answer </dev/tty
+
+    case "$answer" in
+        y|Y|yes|YES) ;;
+        *) exit 0 ;;
+    esac
+fi
+
+if [[ $(jq -r '.state' "$dir/inspect.json") != stopped ]]; then
+    sbx stop "$name"
+fi
+
+sbx inspect "$name" --json |
+    jq -e --arg id "$id" '
+        .id == $id and .state == "stopped"
+    ' > /dev/null
+
+free=$(df -B1 --output=avail "$dir" | tail -1)
+
+if [[ -n "$image" ]]; then
+    # Read the stopped filesystem without mounting it.
+    diskinfo=$(LC_ALL=C dumpe2fs -h "$image" 2>/dev/null)
+
+    if ! grep -Eq '^Filesystem state: +clean$' <<< "$diskinfo"; then
+        echo 'Filesystem is not clean.' >&2
+        exit 1
+    fi
+
+    # Allow for both extracted files and the resulting archive.
+    size=$(stat -c %s "$image")
+
+    if (( free < size * 2 + 1073741824 )); then
+        echo 'Insufficient temporary disk space.' >&2
+        exit 1
+    fi
+
+    mkdir "$dir/export"
+
+    debugfs -R \
+        "rdump /upper/home/agent/.codex $dir/export" \
+        "$image" 2> "$dir/debugfs.log"
+
+    if grep -qv '^debugfs [0-9]' "$dir/debugfs.log"; then
+        cat "$dir/debugfs.log" >&2
+        exit 1
+    fi
+
+    if [[ ! -d $dir/export/.codex/sessions ]]; then
+        echo 'Failed to recover Codex sessions.' >&2
+        exit 1
+    fi
+
+    tar -C "$dir/export/.codex" \
+        --exclude='./tmp' \
+        --exclude='./.tmp' \
+        --exclude='./packages' \
+        --exclude='./app-server-daemon' \
+        --exclude='./app-server-control' \
+        --exclude='./log' \
+        --exclude='./logs_*.sqlite*' \
+        --exclude='./models_cache.json' \
+        --exclude='./auth.json' \
+        --exclude='./.credentials.json' \
+        -cf "$dir/codex.tar" .
+
+    tar -C "$dir/export/.codex" -df "$dir/codex.tar"
+else
+    size=$(sbx exec --no-progress "$name" \
+        du -sb /home/agent/.codex | cut -f1)
+
+    if [[ ! "$size" =~ ^[0-9]+$ ]]; then
+        echo 'Cannot determine backup size.' >&2
+        exit 1
+    fi
+
+    if (( free < size + 1073741824 )); then
+        echo 'Insufficient temporary disk space.' >&2
+        exit 1
+    fi
+
+    sbx exec --no-progress "$name" \
+        tar -C /home/agent/.codex \
+        --exclude='./tmp' \
+        --exclude='./.tmp' \
+        --exclude='./packages' \
+        --exclude='./app-server-daemon' \
+        --exclude='./app-server-control' \
+        --exclude='./log' \
+        --exclude='./logs_*.sqlite*' \
+        --exclude='./models_cache.json' \
+        --exclude='./auth.json' \
+        --exclude='./.credentials.json' \
+        -cf - . > "$dir/codex.tar"
+
+    sbx exec -i --no-progress "$name" \
+        tar -C /home/agent/.codex -df - < "$dir/codex.tar"
+
+    sbx stop "$name"
+fi
+
+# Verify the archive before permitting deletion.
+tar -tf "$dir/codex.tar" > "$dir/contents"
+
+grep -Eq '^\./sessions/.+\.jsonl$' "$dir/contents"
+grep -Fxq './history.jsonl' "$dir/contents"
+
+sha256sum "$dir/codex.tar" > "$dir/checksum"
+sync -f "$dir"
+sha256sum -c "$dir/checksum"
+
+printf 'Conversations: %s\n' \
+    "$(grep -Ec '^\./sessions/.+\.jsonl$' "$dir/contents")"
+
+du -h "$dir/codex.tar"
+
+if [[ $mode == --backup-only ]]; then
+    echo 'Backup complete. Original sandbox retained.'
+    exit 0
+fi
+
+# Final identity and state check before removal.
+sbx inspect "$name" --json |
+    jq -e --arg id "$id" '
+        .id == $id
+        and .state == "stopped"
+        and .sessions == 0
+    ' > /dev/null
+
+sbx rm --force "$name"
+
+"${create[@]}"
+
+bash -e "$dir/policies.sh"
+
+sbx exec --no-progress "$name" mkdir -p /home/agent/.codex
+
+sbx exec -i --no-progress "$name" \
+    tar -C /home/agent/.codex \
+    --no-same-owner -xpf - < "$dir/codex.tar"
+
+sbx exec -i --no-progress "$name" \
+    tar -C /home/agent/.codex -df - < "$dir/codex.tar"
+
+echo 'Rebuild complete.'
+echo 'Restore credentials manually:'
+cat "$dir/secrets.sh"
+
+printf 'Backup retained at %s\n' "$dir"
