@@ -3,13 +3,51 @@
 FILE_OPENED=0
 
 if [ -f /Applications/MacVim.app/Contents/bin/mvim ]; then
-    # This is the MacVim path for launching from a terminal.
-    gvim='/Applications/MacVim.app/Contents/bin/mvim'
+    gvim_type=macvim
+elif /usr/bin/flatpak info org.vim.Vim >/dev/null 2>&1; then
+    gvim_type=flatpak
 elif [ -f /usr/local/bin/gvim ]; then
-    gvim='/usr/local/bin/gvim'
+    gvim_type=local
 else
-    gvim='/usr/bin/gvim'
+    gvim_type=system
 fi
+
+function run-gvim() {
+    case "$gvim_type" in
+        macvim)
+            /Applications/MacVim.app/Contents/bin/mvim "$@"
+            ;;
+        flatpak)
+            set -- org.vim.Vim -g --servername GVIM "$@"
+
+            if [[ "${XDG_SESSION_TYPE:-}" == wayland ]]; then
+                set -- --env=GDK_BACKEND=wayland "$@"
+            fi
+
+            /usr/bin/flatpak run --env=VIM_CLIENTSERVER=socket "$@"
+            ;;
+        local)
+            /usr/local/bin/gvim "$@"
+            ;;
+        system)
+            /usr/bin/gvim "$@"
+            ;;
+    esac
+}
+
+function raise-gvim() {
+    if [[ "$OSTYPE" == darwin* ]]; then
+        return
+    fi
+
+    if [[ "$gvim_type" == flatpak && "${XDG_SESSION_TYPE:-}" == wayland ]]; then
+        if command -v kdotool >/dev/null 2>&1; then
+            kdotool search --class 'gvim|org[.]vim[.]Vim' windowactivate || true
+        fi
+    else
+        ~/script/linux/raise-by-class gvim
+    fi
+}
 
 function open-file() {
     local file
@@ -20,7 +58,7 @@ function open-file() {
 
     # Automatically create parent directories for files we edit.
     mkdir -p "$dir"
-    $gvim --remote-tab-silent "$file" > /dev/null 2>&1
+    run-gvim --remote-tab-silent "$file" > /dev/null 2>&1
     FILE_OPENED=1
 }
 
@@ -33,11 +71,7 @@ if ! [ -t 0 ]; then
     # If we are piping lines into this script, then open them with gvim.
     while read -r; do
         open-file "$REPLY"
-
-        # Switch to the window on Linux
-        if ! [[ "$OSTYPE" =~ ^darwin ]]; then
-            ~/script/linux/raise-by-class gvim
-        fi
+        raise-gvim
     done
 else
     # If we are taking arguments, then read those.
@@ -48,12 +82,9 @@ else
     if ! ((FILE_OPENED)); then
         # If we have no files as arguments, then open a new tab and focus
         # the window.
-        $gvim --remote-send '<Esc>:tablast<CR><Esc>:tabnew<CR>' \
-            > /dev/null 2>&1 || $gvim > /dev/null 2>&1
+        run-gvim --remote-send '<Esc>:tablast<CR><Esc>:tabnew<CR>' \
+            > /dev/null 2>&1 || run-gvim > /dev/null 2>&1
     fi
 
-    # Switch to the window on Linux
-    if ! [[ "$OSTYPE" =~ ^darwin ]]; then
-        ~/script/linux/raise-by-class gvim
-    fi
+    raise-gvim
 fi
