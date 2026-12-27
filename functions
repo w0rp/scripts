@@ -553,7 +553,8 @@ codex() {
         } 2> /dev/null
     fi
 
-    local -a codex_args=()
+    # Always use scrollback, due to bugs copying text in Wayland.
+    local -a codex_args=(-c tui.fullscreen_transcript=false)
 
     # If an OpenAI API key is set, use that instead.
     if sbx secret ls --sandbox "codex-${PWD##*/}" --service openai | grep -q 'openai.*sk-'; then
