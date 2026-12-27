@@ -558,7 +558,11 @@ codex() {
 
     # If an OpenAI API key is set, use that instead.
     if sbx secret ls --sandbox "codex-${PWD##*/}" --service openai | grep -q 'openai.*sk-'; then
-        codex_args=(-c model_provider=openai)
+        codex_args+=(
+            -c model_provider=openai
+            -c 'openai_base_url="https://api.openai.com/v1"'
+            -c 'forced_login_method="api"'
+        )
     fi
 
     if sbx run codex -- "${codex_args[@]}" "$@"; then
