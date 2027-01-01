@@ -67,7 +67,8 @@ if [ -d /usr/share/themes/Breeze-Dark/ ]; then
     export GTK_THEME=Breeze-Dark
 fi
 
-if ! [ -t 0 ]; then
+# Desktop launchers pass filenames with stdin disconnected.
+if (( $# == 0 )) && [[ -p /dev/stdin || -f /dev/stdin ]]; then
     # If we are piping lines into this script, then open them with gvim.
     while read -r; do
         open-file "$REPLY"
