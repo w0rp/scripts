@@ -1,0 +1,13 @@
+tabbar tabbox tab:selected {
+  background-color: #d0d7de;
+}
+
+tabbar tabbox tab:selected label {
+  color: #000000;
+  font-weight: 700;
+}
+
+tabbar tabbox tab:not(:selected) {
+  color: #000000;
+  opacity: 1;
+}

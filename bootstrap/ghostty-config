@@ -1,13 +1,24 @@
-# New tabs should open in the previous working directory.
-window-inherit-working-directory = true
+# Save this config to ~/.config/ghostty/config on Linux.
+# Save this config to ~/Library/Application Support/com.mitchellh.ghostty/config.ghostty on Macs.
+
+# Use custom CSS
+gtk-custom-css = ~/script/ghostty.css
 
 # Disable paste protection because I'm not a child.
 clipboard-paste-protection = false
+
+# New tabs should open in the previous working directory.
+window-inherit-working-directory = true
 
 # Reset some Ghostty keybinds so they do nothing.
 keybind = ctrl+shift+p=unbind
 keybind = ctrl+,=unbind
 keybind = ctrl+shift+,=unbind
+
+# Disable Ctrl+enter making a window full screen and just send Enter instead.
+keybind = ctrl+enter=text:\x0d
+# Same for Command+enter and so on.
+keybind = super+enter=text:\x0d
 
 # Copy highlighted text with Ctrl+C and Super+C.
 keybind = performable:ctrl+c=copy_to_clipboard
