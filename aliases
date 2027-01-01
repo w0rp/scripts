@@ -26,7 +26,6 @@ alias gbs='git branch-select'
 alias ag='true'
 
 alias gb='git branch'
-alias justdoit='git add -A :/ && gd'
 alias gf='git fetch --all --prune'
 alias gp='git push --atomic --tags'
 alias gpf='git push --force-with-lease'
